@@ -1,5 +1,7 @@
 /* Renderer declarations for esp32-weather-epd.
  * Copyright (C) 2022-2024  Luke Marzen
+ * Modified 2024-2026 by nicoh88: GxEPD2_4G (4-gray) for the Good Display
+ * GDEY075T7, only status bar and error screens are drawn on the ESP32.
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -18,23 +20,27 @@
 #ifndef __RENDERER_H__
 #define __RENDERER_H__
 
-#include <vector>
 #include <Arduino.h>
-#include <time.h>
-#include "api_response.h"
-#include "config.h"
+#include <GxEPD2_4G_4G.h>
 
+// Good Display GDEY075T7, 7.5in, 800x480, 4 gray levels (GxEPD2_4G fork)
 #define DISP_WIDTH  800
 #define DISP_HEIGHT 480
-#include <GxEPD2_4G_4G.h>
 #define GxEPD2_DISPLAY_CLASS GxEPD2_4G_4G
-#define GxEPD2_DRIVER_CLASS GxEPD2_750_T7Y
-#define MAX_DISPLAY_BUFFER_SIZE 65536ul // e.g.
-#define MAX_HEIGHT(EPD) (EPD::HEIGHT <= MAX_DISPLAY_BUFFER_SIZE / (EPD::WIDTH / 4) ? EPD::HEIGHT : MAX_DISPLAY_BUFFER_SIZE / (EPD::WIDTH / 4))
+#define GxEPD2_DRIVER_CLASS  GxEPD2_750_T7Y
 
-extern GxEPD2_DISPLAY_CLASS<GxEPD2_DRIVER_CLASS, 
-                            MAX_HEIGHT(GxEPD2_DRIVER_CLASS)> display;
+// Paged drawing: limit the frame buffer to 64 KiB (2 bits per pixel).
+#define DISP_MAX_BUFFER_SIZE 65536ul
+#define DISP_PAGE_HEIGHT                                                       \
+  (GxEPD2_DRIVER_CLASS::HEIGHT                                                 \
+       <= DISP_MAX_BUFFER_SIZE / (GxEPD2_DRIVER_CLASS::WIDTH / 4)              \
+     ? GxEPD2_DRIVER_CLASS::HEIGHT                                             \
+     : DISP_MAX_BUFFER_SIZE / (GxEPD2_DRIVER_CLASS::WIDTH / 4))
 
+// Size of the downloaded bitmap: raw 2 bits per pixel, no header.
+#define BITMAP_SIZE (DISP_WIDTH * DISP_HEIGHT / 4)
+
+extern GxEPD2_DISPLAY_CLASS<GxEPD2_DRIVER_CLASS, DISP_PAGE_HEIGHT> display;
 
 typedef enum alignment
 {
@@ -44,7 +50,6 @@ typedef enum alignment
 } alignment_t;
 
 uint16_t getStringWidth(const String &text);
-uint16_t getStringHeight(const String &text);
 void drawString(int16_t x, int16_t y, const String &text, alignment_t alignment,
                 uint16_t color=GxEPD_BLACK);
 void drawMultiLnString(int16_t x, int16_t y, const String &text,
@@ -53,18 +58,7 @@ void drawMultiLnString(int16_t x, int16_t y, const String &text,
                        uint16_t color=GxEPD_BLACK);
 void initDisplay();
 void powerOffDisplay();
-void drawCurrentConditions(const owm_current_t &current,
-                           const owm_daily_t &today,
-                           const owm_resp_air_pollution_t &owm_air_pollution,
-                           float inTemp, float inHumidity);
-void drawForecast(owm_daily_t *const daily, tm timeInfo);
-void drawAlerts(std::vector<owm_alerts_t> &alerts,
-                const String &city, const String &date);
-void drawLocationDate(const String &city, const String &date);
-void drawOutlookGraph(owm_hourly_t *const hourly, tm timeInfo);
-//void drawStatusBar(const String &statusStr, const String &refreshTimeStr,
-void drawStatusBar(const String &statusStr,
-                   int rssi, uint32_t batVoltage);
+void drawStatusBar(const String &statusStr, int rssi, uint32_t batVoltage);
 void drawError(const uint8_t *bitmap_196x196,
                const String &errMsgLn1, const String &errMsgLn2="");
 

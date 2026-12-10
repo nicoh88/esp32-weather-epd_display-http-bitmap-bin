@@ -26,12 +26,18 @@ The Python script that retrieves the local weather data, replaces the variables 
 - GxEPD2 has been replaced with GxEPD2_4G, which supports 4 shades of gray (white, black, light gray and dark gray) and the display looks less pixelated
 - Add support for Good Display GDEY075T7 in [GxEPD2_4G](https://github.com/nicoh88/GxEPD2_4G)
 - GxEPD2_4G clearScreen only the first time and then every 50 times
-- Display recognition commented out and only the display GDEY075T7 added
-- Added logic for downloading, saving and reading a binary file for the EPD
-- Auto-Check if the URL starts with "https" or "http"
-- Transfer statistical values (battery, battery_voltage, refresh_time) to Home Assistant via MQTT - see [configuration.yaml example](server/homeassistant_configuration-yaml_mqtt-example.txt).
-- Time synchronization (NTP) deactivated, is not required, deep sleep of the ESP32 is permanently set to 15 or 30 minutes
-- All drawings which were executed on the ESP32 commented out, except the errors and the status bar (slightly changed)
+- Panel selection removed, only the display GDEY075T7 is supported
+- The ESP32 downloads a raw 800x480 bitmap (2 bits per pixel, exactly 96000 bytes) directly into RAM and draws it; incomplete or wrongly sized downloads show an error screen
+- Auto-Check if the URL starts with "https" or "http" (https without certificate validation)
+- Transfer statistical values (battery, battery_voltage, refresh_time) to Home Assistant via MQTT - see [configuration.yaml example](server/homeassistant_configuration-yaml_mqtt-example.txt). Can be disabled per device with `MQTT_ENABLED = false`
+- Time synchronization (NTP) removed, it is not required; the ESP32 sleeps for a fixed `SLEEP_DURATION` (15 minutes)
+- OpenWeatherMap, BME280 and all weather drawing code removed; only the status bar and error screens are drawn on the ESP32
+
+## Configuration
+
+Per-device settings and credentials (WiFi, device name, MQTT, bitmap URL) live in `platformio/include/secrets.h`, which is ignored by git. Copy [secrets.example.h](platformio/include/secrets.example.h) to `secrets.h` and fill in your values. Settings that are the same for all displays (pins, sleep duration, battery thresholds) are in [config.cpp](platformio/src/config.cpp) and [config.h](platformio/include/config.h).
+
+The configuration sections of the original README below refer to the original weather code and no longer apply.
 
 ## FireBeetle 2 ESP32-E "Download-Mode"
 

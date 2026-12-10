@@ -1,5 +1,7 @@
 /* Main program for esp32-weather-epd.
  * Copyright (C) 2022-2024  Luke Marzen
+ * Modified 2024-2026 by nicoh88: display a pre-rendered 4-gray bitmap that is
+ * downloaded via HTTP(S) and report battery values to Home Assistant via MQTT.
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -16,274 +18,247 @@
  */
 
 #include <Arduino.h>
-#include <Adafruit_BME280.h>
-#include <Adafruit_Sensor.h>
+#include <HTTPClient.h>
 #include <Preferences.h>
-#include <time.h>
+#include <PubSubClient.h>
 #include <WiFi.h>
-#include <Wire.h>
+#include <WiFiClientSecure.h>
 
 #include "_locale.h"
-#include "api_response.h"
 #include "client_utils.h"
 #include "config.h"
 #include "display_utils.h"
 #include "icons/icons_196x196.h"
 #include "renderer.h"
-#if defined(USE_HTTPS_WITH_CERT_VERIF) || defined(USE_HTTPS_WITH_CERT_VERIF)
-  #include <WiFiClientSecure.h>
-#endif
-#ifdef USE_HTTPS_WITH_CERT_VERIF
-  #include "cert.h"
-#endif
 
-#include <HTTPClient.h>
-#include "LittleFS.h"
+static Preferences  prefs;
+static WiFiClient   mqttWifiClient;
+static PubSubClient mqttClient(mqttWifiClient);
 
-#include <PubSubClient.h> // <-- HINZUFÜGEN
-
-
-// too large to allocate locally on stack
-//static owm_resp_onecall_t       owm_onecall;
-//static owm_resp_air_pollution_t owm_air_pollution;
-
-Preferences prefs;
-WiFiClient espClient;
-PubSubClient mqttClient(espClient);
-
-/* Put esp32 into ultra low-power deep sleep (<11μA).
- * Aligns wake time to the minute. Sleep times defined in config.cpp.
+/* Put the ESP32 into ultra low-power deep sleep (<11uA) for SLEEP_DURATION
+ * minutes. Does not return.
  */
-void beginDeepSleep(unsigned long &startTime, tm *timeInfo)
+static void beginDeepSleep(unsigned long startTime)
 {
-/*
-  if (!getLocalTime(timeInfo))
-  {
-    Serial.println(TXT_REFERENCING_OLDER_TIME_NOTICE);
-  }
-
-  uint64_t sleepDuration = 0;
-  int extraHoursUntilWake = 0;
-  int curHour = timeInfo->tm_hour;
-
-  if (timeInfo->tm_min >= 58)
-  { // if we are within 2 minutes of the next hour, then round up for the
-    // purposes of bed time
-    curHour = (curHour + 1) % 24;
-    extraHoursUntilWake += 1;
-  }
-
-  if (BED_TIME < WAKE_TIME && curHour >= BED_TIME && curHour < WAKE_TIME)
-  { // 0              B   v  W  24
-    // |--------------zzzzZzz---|
-    extraHoursUntilWake += WAKE_TIME - curHour;
-  }
-  else if (BED_TIME > WAKE_TIME && curHour < WAKE_TIME)
-  { // 0 v W               B    24
-    // |zZz----------------zzzzz|
-    extraHoursUntilWake += WAKE_TIME - curHour;
-  }
-  else if (BED_TIME > WAKE_TIME && curHour >= BED_TIME)
-  { // 0   W               B  v 24
-    // |zzz----------------zzzZz|
-    extraHoursUntilWake += WAKE_TIME - (curHour - 24);
-  }
-  else // This feature is disabled (BED_TIME == WAKE_TIME)
-  {    // OR it is not past BED_TIME
-    extraHoursUntilWake = 0;
-  }
-
-  if (extraHoursUntilWake == 0)
-  { // align wake time to nearest multiple of SLEEP_DURATION
-    sleepDuration = SLEEP_DURATION * 60ULL
-                    - ((timeInfo->tm_min % SLEEP_DURATION) * 60ULL
-                        + timeInfo->tm_sec);
-  }
-  else
-  { // align wake time to the hour
-    sleepDuration = extraHoursUntilWake * 3600ULL
-                    - (timeInfo->tm_min * 60ULL + timeInfo->tm_sec);
-  }
-
-  // if we are within 2 minutes of the next alignment.
-  if (sleepDuration <= 120ULL)
-  {
-    sleepDuration += SLEEP_DURATION * 60ULL;
-  }
-
-  // add extra delay to compensate for esp32's with fast RTCs.
-  sleepDuration += 10ULL;
-
 #if DEBUG_LEVEL >= 1
   printHeapUsage();
 #endif
-*/
-
-  uint64_t sleepDuration = 0;
-  sleepDuration += SLEEP_DURATION * 60ULL;
-  //sleepDuration += 0.5 * 60ULL;
-
+  uint64_t sleepDuration = SLEEP_DURATION * 60ULL; // seconds
   esp_sleep_enable_timer_wakeup(sleepDuration * 1000000ULL);
   Serial.print(TXT_AWAKE_FOR);
-  Serial.println(" "  + String((millis() - startTime) / 1000.0, 3) + "s");
+  Serial.println(" " + String((millis() - startTime) / 1000.0, 3) + "s");
   Serial.print(TXT_ENTERING_DEEP_SLEEP_FOR);
-  Serial.println(" " + String(sleepDuration) + "s");
+  Serial.println(" " + String((uint32_t)sleepDuration) + "s");
   esp_deep_sleep_start();
 } // end beginDeepSleep
 
-/* LittleFS formating
+/* Show a full-screen error, power down WiFi and display, then deep sleep.
+ * Does not return.
  */
-bool formatLittleFS() {
-  Serial.println("Format LittleFS...");
-  if (LittleFS.format()) {
-    Serial.println("LittleFS successfully formatted");
-    return true;
-  } else {
-    Serial.println("Error: Could not format LittleFS");
-    return false;
-  }
-}
+static void showErrorAndSleep(const uint8_t *icon_196x196, const String &msg,
+                              unsigned long startTime)
+{
+  Serial.println(msg);
+  killWiFi();
+  initDisplay();
+  do
+  {
+    drawError(icon_196x196, msg);
+  } while (display.nextPage());
+  powerOffDisplay();
+  beginDeepSleep(startTime);
+} // end showErrorAndSleep
 
-/* Function to download a file from a URL and save it to LittleFS
+/* Download the bitmap from url into a newly allocated buffer of exactly
+ * expectedSize bytes. Returns nullptr on any error (HTTP error, wrong size,
+ * incomplete transfer, out of memory). The caller owns the buffer.
  */
-bool downloadImageToFS(const char* url, const char* path, size_t* fileSize) {
-  WiFiClient client;
+static uint8_t *downloadBitmap(const char *url, size_t expectedSize)
+{
+  WiFiClient       client;
   WiFiClientSecure secureClient;
-  HTTPClient http;
+  HTTPClient       http;
   http.setConnectTimeout(HTTP_CLIENT_TCP_TIMEOUT);
   http.setTimeout(HTTP_CLIENT_TCP_TIMEOUT);
+  // HTTP/1.0 avoids chunked transfer encoding, so the stream contains only the
+  // raw file and the server sends a Content-Length.
+  http.useHTTP10(true);
 
-  Serial.print("Downloading file: ");
+  Serial.print("Downloading ");
   Serial.println(url);
 
-  // Check if the URL starts with "https"
-  if (strncmp(url, "https", 5) == 0) {
-    secureClient.setInsecure(); // Disable SSL certificate validation
-    http.begin(secureClient, url);
-  } else {
-    http.begin(client, url);
+  bool begun;
+  if (strncmp(url, "https", 5) == 0)
+  {
+    secureClient.setInsecure(); // no certificate validation
+    begun = http.begin(secureClient, url);
+  }
+  else
+  {
+    begun = http.begin(client, url);
+  }
+  if (!begun)
+  {
+    Serial.println("Error: invalid URL");
+    return nullptr;
   }
 
   int httpCode = http.GET();
+  if (httpCode != HTTP_CODE_OK)
+  {
+    Serial.printf("Error: download failed, HTTP code %d (%s)\n", httpCode,
+                  http.errorToString(httpCode).c_str());
+    http.end();
+    return nullptr;
+  }
 
-  if (httpCode == HTTP_CODE_OK) {
-    WiFiClient* stream = http.getStreamPtr();
-    *fileSize = http.getSize();
-    int remainingSize = *fileSize;
+  int contentLength = http.getSize(); // -1 if the server sends no length
+  if (contentLength != -1 && contentLength != (int)expectedSize)
+  {
+    Serial.printf("Error: bitmap has %d bytes, expected %u\n", contentLength,
+                  (unsigned)expectedSize);
+    http.end();
+    return nullptr;
+  }
 
-    File file = LittleFS.open(path, FILE_WRITE);
-    if (!file) {
-      Serial.println("Error: Failed to open file for writing");
-      client.stop();
-      http.end();
-      return false;
+  uint8_t *data = (uint8_t *)malloc(expectedSize);
+  if (data == nullptr)
+  {
+    Serial.printf("Error: cannot allocate %u bytes\n", (unsigned)expectedSize);
+    http.end();
+    return nullptr;
+  }
+
+  WiFiClient *stream = http.getStreamPtr();
+  size_t received = 0;
+  unsigned long lastData = millis();
+  while (received < expectedSize && http.connected())
+  {
+    size_t available = stream->available();
+    if (available > 0)
+    {
+      received += stream->readBytes(data + received,
+                                    std::min(available, expectedSize - received));
+      lastData = millis();
     }
-
-    uint8_t buff[512];
-    while (http.connected() && (remainingSize > 0 || remainingSize == -1)) {
-      int size = stream->available();
-      if (size) {
-        int c = stream->readBytes(buff, ((size > sizeof(buff)) ? sizeof(buff) : size));
-        file.write(buff, c);
-        if (remainingSize > 0) {
-          remainingSize -= c;
-        }
-      }
+    else if (millis() - lastData > HTTP_CLIENT_TCP_TIMEOUT)
+    {
+      break; // transfer stalled
+    }
+    else
+    {
       delay(1);
     }
-
-    file.close();
-    client.stop();
-    http.end();
-    Serial.printf("Download complete, saved to %s\n", path);
-    Serial.printf("File size: %d bytes\n", *fileSize);
-    return true;
-  } else {
-    Serial.printf("Error: Downloading image, HTTP code: %d\n", httpCode);
-    client.stop();
-    http.end();
-    return false;
   }
-}
+  http.end();
 
-/* Function to load Bitmap to buffer
+  if (received != expectedSize)
+  {
+    Serial.printf("Error: incomplete download, %u of %u bytes\n",
+                  (unsigned)received, (unsigned)expectedSize);
+    free(data);
+    return nullptr;
+  }
+  Serial.printf("Download complete, %u bytes\n", (unsigned)received);
+  return data;
+} // end downloadBitmap
+
+/* Connect to the MQTT broker. The client ID is <MQTT_TOPIC_PREFIX>_<DEVICE_NAME>.
  */
-bool loadBitmapFromFile(const char* path, uint8_t** data, size_t* size) {
-  File file = LittleFS.open(path, FILE_READ);
-  if (!file) {
-    Serial.println("File not found.");
-    return false;
-  }
-
-  *size = file.size();
-  *data = (uint8_t*)malloc(*size);
-  if (!*data) {
-    file.close();
-    Serial.println("File has no data.");
-    return false;
-  }
-
-  file.read(*data, *size);
-  file.close();
-  Serial.println("File loaded!");
-  return true;
-}
-
-/**
- * @brief Connects to the MQTT Broker.
- * Dynamically builds the Client ID.
- * @return true on success, false on failure.
- */
-bool connectMqtt() {
-  Serial.println("Connecting to MQTT Broker...");
+static bool connectMqtt()
+{
   mqttClient.setServer(MQTT_BROKER_IP, MQTT_BROKER_PORT);
-  
-  String clientId = String(MQTT_TOPIC_PREFIX) + "_" + String(DEVICE_NAME);
+  String clientId = String(MQTT_TOPIC_PREFIX) + "_" + DEVICE_NAME;
 
-  if (mqttClient.connect(clientId.c_str(), MQTT_USER, MQTT_PASSWORD)) {
-    Serial.println("MQTT connected with Client-ID: " + clientId);
+  if (mqttClient.connect(clientId.c_str(), MQTT_USER, MQTT_PASSWORD))
+  {
+    Serial.println("MQTT connected as " + clientId);
     return true;
-  } else {
-    Serial.print("MQTT connection failed, rc=");
-    Serial.println(mqttClient.state());
-    return false;
   }
-}
+  Serial.printf("Error: MQTT connection failed, rc=%d\n", mqttClient.state());
+  return false;
+} // end connectMqtt
 
-/**
- * @brief Sends the provided values to the dynamically generated MQTT topics.
- * This function is only responsible for transmission, not calculation.
- * @param voltage The measured battery voltage.
- * @param percent The calculated battery percentage.
- * @param refresh The refresh interval in minutes.
+/* Publish one retained value to <MQTT_TOPIC_PREFIX>/<DEVICE_NAME>/<name>.
  */
-void sendMqttData(float voltage, int percent, int refresh) {
-  char msgBuffer[10];
-  String topic; 
+static void publishMqttValue(const char *name, uint32_t value)
+{
+  String topic = String(MQTT_TOPIC_PREFIX) + "/" + DEVICE_NAME + "/" + name;
+  mqttClient.publish(topic.c_str(), String(value).c_str(), true);
+} // end publishMqttValue
 
-  // Build the base topic for this device, e.g., "home/weatherdisplays/livingroom"
-  String baseTopic = String(MQTT_TOPIC_PREFIX) + "/" + String(DEVICE_NAME);
+/* Send battery voltage (mV), battery percentage and the time the ESP32 has
+ * been awake (s) to Home Assistant.
+ */
+static void sendMqttValues(uint32_t batteryVoltage, unsigned long startTime)
+{
+  uint32_t awakeSeconds = (millis() - startTime) / 1000;
+  if (!connectMqtt())
+  {
+    return;
+  }
+#if BATTERY_MONITORING
+  publishMqttValue("battery_voltage", batteryVoltage);
+  publishMqttValue("battery_percent",
+                   calcBatPercent(batteryVoltage, CRIT_LOW_BATTERY_VOLTAGE,
+                                  MAX_BATTERY_VOLTAGE));
+#endif
+  publishMqttValue("refresh_time_seconds", awakeSeconds);
+  mqttClient.disconnect();
+  Serial.println("MQTT values sent");
+} // end sendMqttValues
 
-  // 1. Publish Battery Voltage
-  dtostrf(voltage, 4, 2, msgBuffer);
-  topic = baseTopic + "/battery_voltage";
-  mqttClient.publish(topic.c_str(), msgBuffer, true);
-  
-  // 2. Publish Battery Percentage
-  itoa(percent, msgBuffer, 10);
-  topic = baseTopic + "/battery_percent";
-  mqttClient.publish(topic.c_str(), msgBuffer, true);
-  
-  // 3. Publish Refresh Interval
-  itoa(refresh, msgBuffer, 10);
-  topic = baseTopic + "/refresh_time_seconds";
-  mqttClient.publish(topic.c_str(), msgBuffer, true);
+#if BATTERY_MONITORING
+/* Check the battery. On low voltage show a warning once (tracked in NVS) and
+ * deep sleep for a longer interval; on critical voltage hibernate until the
+ * reset button is pressed. Returns only if the battery is fine.
+ */
+static void checkBattery(uint32_t batteryVoltage)
+{
+  bool lowBat = prefs.getBool("lowBat", false);
 
-  Serial.println("MQTT data sent to base topic: " + baseTopic);
-}
+  if (batteryVoltage > LOW_BATTERY_VOLTAGE)
+  {
+    if (lowBat)
+    {
+      prefs.putBool("lowBat", false);
+    }
+    return;
+  }
 
+  if (!lowBat)
+  { // battery is low for the first time: show warning once
+    prefs.putBool("lowBat", true);
+    prefs.end();
+    initDisplay();
+    do
+    {
+      drawError(battery_alert_0deg_196x196, TXT_LOW_BATTERY);
+    } while (display.nextPage());
+    powerOffDisplay();
+  }
 
-/* Program entry point.
+  if (batteryVoltage <= CRIT_LOW_BATTERY_VOLTAGE)
+  { // no wakeup timer: sleep until someone presses the RST button
+    Serial.println(TXT_CRIT_LOW_BATTERY_VOLTAGE);
+    Serial.println(TXT_HIBERNATING_INDEFINITELY_NOTICE);
+  }
+  else
+  {
+    unsigned long interval = batteryVoltage <= VERY_LOW_BATTERY_VOLTAGE
+                             ? VERY_LOW_BATTERY_SLEEP_INTERVAL
+                             : LOW_BATTERY_SLEEP_INTERVAL;
+    Serial.println(batteryVoltage <= VERY_LOW_BATTERY_VOLTAGE
+                   ? TXT_VERY_LOW_BATTERY_VOLTAGE : TXT_LOW_BATTERY_VOLTAGE);
+    Serial.print(TXT_ENTERING_DEEP_SLEEP_FOR);
+    Serial.println(" " + String(interval) + "min");
+    esp_sleep_enable_timer_wakeup(interval * 60ULL * 1000000ULL);
+  }
+  esp_deep_sleep_start();
+} // end checkBattery
+#endif
+
+/* Program entry point. Runs once per wakeup and ends in deep sleep.
  */
 void setup()
 {
@@ -295,296 +270,68 @@ void setup()
 #endif
 
   disableBuiltinLED();
-
-  // Open namespace for read/write to non-volatile storage
   prefs.begin(NVS_NAMESPACE, false);
 
 #if BATTERY_MONITORING
   uint32_t batteryVoltage = readBatteryVoltage();
   Serial.print(TXT_BATTERY_VOLTAGE);
-  Serial.println(": " + String(batteryVoltage) + "mv");
-
-  // When the battery is low, the display should be updated to reflect that, but
-  // only the first time we detect low voltage. The next time the display will
-  // refresh is when voltage is no longer low. To keep track of that we will
-  // make use of non-volatile storage.
-  bool lowBat = prefs.getBool("lowBat", false);
-
-  // low battery, deep sleep now
-  if (batteryVoltage <= LOW_BATTERY_VOLTAGE)
-  {
-    if (lowBat == false)
-    { // battery is now low for the first time
-      prefs.putBool("lowBat", true);
-      prefs.end();
-      initDisplay();
-      do
-      {
-        drawError(battery_alert_0deg_196x196, TXT_LOW_BATTERY);
-      } while (display.nextPage());
-      powerOffDisplay();
-    }
-
-    if (batteryVoltage <= CRIT_LOW_BATTERY_VOLTAGE)
-    { // critically low battery
-      // don't set esp_sleep_enable_timer_wakeup();
-      // We won't wake up again until someone manually presses the RST button.
-      Serial.println(TXT_CRIT_LOW_BATTERY_VOLTAGE);
-      Serial.println(TXT_HIBERNATING_INDEFINITELY_NOTICE);
-    }
-    else if (batteryVoltage <= VERY_LOW_BATTERY_VOLTAGE)
-    { // very low battery
-      esp_sleep_enable_timer_wakeup(VERY_LOW_BATTERY_SLEEP_INTERVAL
-                                    * 60ULL * 1000000ULL);
-      Serial.println(TXT_VERY_LOW_BATTERY_VOLTAGE);
-      Serial.print(TXT_ENTERING_DEEP_SLEEP_FOR);
-      Serial.println(" " + String(VERY_LOW_BATTERY_SLEEP_INTERVAL) + "min");
-    }
-    else
-    { // low battery
-      esp_sleep_enable_timer_wakeup(LOW_BATTERY_SLEEP_INTERVAL
-                                    * 60ULL * 1000000ULL);
-      Serial.println(TXT_LOW_BATTERY_VOLTAGE);
-      Serial.print(TXT_ENTERING_DEEP_SLEEP_FOR);
-      Serial.println(" " + String(LOW_BATTERY_SLEEP_INTERVAL) + "min");
-    }
-    esp_deep_sleep_start();
-  }
-  // battery is no longer low, reset variable in non-volatile storage
-  if (lowBat == true)
-  {
-    prefs.putBool("lowBat", false);
-  }
+  Serial.println(": " + String(batteryVoltage) + "mV");
+  checkBattery(batteryVoltage);
 #else
   uint32_t batteryVoltage = UINT32_MAX;
 #endif
-
-  // All data should have been loaded from NVS. Close filesystem.
   prefs.end();
 
-  String statusStr = {};
-  String tmpStr = {};
-  tm timeInfo = {};
-
-  // START WIFI
-  int wifiRSSI = 0; // “Received Signal Strength Indicator"
+  // WIFI
+  int wifiRSSI = 0;
   wl_status_t wifiStatus = startWiFi(wifiRSSI);
   if (wifiStatus != WL_CONNECTED)
-  { // WiFi Connection Failed
-    killWiFi();
-    initDisplay();
-    if (wifiStatus == WL_NO_SSID_AVAIL)
-    {
-      Serial.println(TXT_NETWORK_NOT_AVAILABLE);
-      do
-      {
-        drawError(wifi_x_196x196, TXT_NETWORK_NOT_AVAILABLE);
-      } while (display.nextPage());
-    }
-    else
-    {
-      Serial.println(TXT_WIFI_CONNECTION_FAILED);
-      do
-      {
-        drawError(wifi_x_196x196, TXT_WIFI_CONNECTION_FAILED);
-      } while (display.nextPage());
-    }
-    powerOffDisplay();
-    beginDeepSleep(startTime, &timeInfo);
-  }
-
-/*
-  // TIME SYNCHRONIZATION
-  configTzTime(TIMEZONE, NTP_SERVER_1, NTP_SERVER_2);
-  bool timeConfigured = waitForSNTPSync(&timeInfo);
-  if (!timeConfigured)
   {
-    Serial.println(TXT_TIME_SYNCHRONIZATION_FAILED);
-    killWiFi();
-    initDisplay();
-    do
-    {
-      drawError(wi_time_4_196x196, TXT_TIME_SYNCHRONIZATION_FAILED);
-    } while (display.nextPage());
-    powerOffDisplay();
-    beginDeepSleep(startTime, &timeInfo);
+    showErrorAndSleep(wifi_x_196x196,
+                      wifiStatus == WL_NO_SSID_AVAIL ? TXT_NETWORK_NOT_AVAILABLE
+                                                     : TXT_WIFI_CONNECTION_FAILED,
+                      startTime);
   }
-*/
 
-/*
-  // MAKE API REQUESTS
-#ifdef USE_HTTP
-  WiFiClient client;
-#elif defined(USE_HTTPS_NO_CERT_VERIF)
-  WiFiClientSecure client;
-  client.setInsecure();
-#elif defined(USE_HTTPS_WITH_CERT_VERIF)
-  WiFiClientSecure client;
-  client.setCACert(cert_Sectigo_RSA_Domain_Validation_Secure_Server_CA);
-#endif
-  int rxStatus = getOWMonecall(client, owm_onecall);
-  if (rxStatus != HTTP_CODE_OK)
+  // DOWNLOAD BITMAP
+  uint8_t *bitmap = downloadBitmap(bitmapURL, BITMAP_SIZE);
+  if (bitmap == nullptr)
+  {
+    showErrorAndSleep(wi_cloud_down_196x196, TXT_IMAGE_ERROR_DOWNLOAD,
+                      startTime);
+  }
+
+  // WiFi is only needed afterwards for MQTT; turn it off early to save power.
+  if (!MQTT_ENABLED)
   {
     killWiFi();
-    statusStr = "One Call " + OWM_ONECALL_VERSION + " API";
-    tmpStr = String(rxStatus, DEC) + ": " + getHttpResponsePhrase(rxStatus);
-    initDisplay();
-    do
-    {
-      drawError(wi_cloud_down_196x196, statusStr, tmpStr);
-    } while (display.nextPage());
-    powerOffDisplay();
-    beginDeepSleep(startTime, &timeInfo);
-  }
-  rxStatus = getOWMairpollution(client, owm_air_pollution);
-  if (rxStatus != HTTP_CODE_OK)
-  {
-    killWiFi();
-    statusStr = "Air Pollution API";
-    tmpStr = String(rxStatus, DEC) + ": " + getHttpResponsePhrase(rxStatus);
-    initDisplay();
-    do
-    {
-      drawError(wi_cloud_down_196x196, statusStr, tmpStr);
-    } while (display.nextPage());
-    powerOffDisplay();
-    beginDeepSleep(startTime, &timeInfo);
-  }
-  killWiFi(); // WiFi no longer needed
-
-  // GET INDOOR TEMPERATURE AND HUMIDITY, start BME280...
-  pinMode(PIN_BME_PWR, OUTPUT);
-  digitalWrite(PIN_BME_PWR, HIGH);
-  float inTemp     = NAN;
-  float inHumidity = NAN;
-  Serial.print(String(TXT_READING_FROM) + " BME280... ");
-  TwoWire I2C_bme = TwoWire(0);
-  Adafruit_BME280 bme;
-
-  I2C_bme.begin(PIN_BME_SDA, PIN_BME_SCL, 100000); // 100kHz
-  if(bme.begin(BME_ADDRESS, &I2C_bme))
-  {
-    inTemp     = bme.readTemperature(); // Celsius
-    inHumidity = bme.readHumidity();    // %
-
-    // check if BME readings are valid
-    // note: readings are checked again before drawing to screen. If a reading
-    //       is not a number (NAN) then an error occurred, a dash '-' will be
-    //       displayed.
-    if (std::isnan(inTemp) || std::isnan(inHumidity))
-    {
-      statusStr = "BME " + String(TXT_READ_FAILED);
-      Serial.println(statusStr);
-    }
-    else
-    {
-      Serial.println(TXT_SUCCESS);
-    }
-  }
-  else
-  {
-    statusStr = "BME " + String(TXT_NOT_FOUND); // check wiring
-    Serial.println(statusStr);
-  }
-  digitalWrite(PIN_BME_PWR, LOW);
-*/
-
-  /*
-  String refreshTimeStr;
-  getRefreshTimeStr(refreshTimeStr, timeConfigured, &timeInfo);
-  String dateStr;
-  getDateStr(dateStr, &timeInfo);
-  */
-
-  // LITTLE FS
-  if (!LittleFS.begin()) {
-    if (!formatLittleFS() || !LittleFS.begin()) {
-      killWiFi();
-      initDisplay();
-      do
-      {
-        drawError(error_icon_196x196, TXT_FS_ERROR_BEGIN);
-      } while (display.nextPage());
-      powerOffDisplay();
-      beginDeepSleep(startTime, &timeInfo);
-      return;
-    }
   }
 
-  // DOWNLOAD IMAGE
-  size_t fileSize;
-  uint8_t* bitmapData;
-  size_t bitmapSize;  
-  if (downloadImageToFS(bitmapURL, bitmapPATH, &fileSize)) {
-    if (loadBitmapFromFile(bitmapPATH, &bitmapData, &bitmapSize)) {  
-    } else {
-      initDisplay();
-      do
-      {
-        drawError(error_icon_196x196, TXT_FS_ERROR_LOAD_FILE);
-      } while (display.nextPage());
-      powerOffDisplay();
-      beginDeepSleep(startTime, &timeInfo);
-    }
-  } else {
-    killWiFi();
-    initDisplay();
-      do
-      {
-        drawError(wi_cloud_down_196x196, TXT_HTTP_ERROR_DOWNLOAD);
-      } while (display.nextPage());
-      powerOffDisplay();
-      beginDeepSleep(startTime, &timeInfo);
-  }
-
-  // RENDER FULL REFRESH
+  // RENDER (full refresh)
   initDisplay();
   do
   {
-    /*
-    drawCurrentConditions(owm_onecall.current, owm_onecall.daily[0],
-                          owm_air_pollution, inTemp, inHumidity);
-    drawForecast(owm_onecall.daily, timeInfo);
-    drawLocationDate(CITY_STRING, dateStr);
-    drawOutlookGraph(owm_onecall.hourly, timeInfo);
-#if DISPLAY_ALERTS
-    drawAlerts(owm_onecall.alerts, CITY_STRING, dateStr);
-#endif
-    */
-
-    display.drawGreyPixmap(bitmapData, 2, 0, 0, 800, 480);
-    //drawStatusBar(statusStr, refreshTimeStr, wifiRSSI, batteryVoltage);
-    drawStatusBar(statusStr, wifiRSSI, batteryVoltage);
-
+    display.drawGreyPixmap(bitmap, 2, 0, 0, DISP_WIDTH, DISP_HEIGHT);
+    drawStatusBar("", wifiRSSI, batteryVoltage);
   } while (display.nextPage());
   powerOffDisplay();
+  free(bitmap);
 
-
-  // HOMEASSISTANT MQTT (per device switch MQTT_ENABLED in secrets.h)
-  if (MQTT_ENABLED) {
-    uint32_t batPercent = calcBatPercent(batteryVoltage, CRIT_LOW_BATTERY_VOLTAGE, MAX_BATTERY_VOLTAGE);
-    uint32_t refreshTime = (millis() - startTime) / 1000;
-
-    if (connectMqtt()) {
-      sendMqttData(
-        batteryVoltage,
-        batPercent,
-        refreshTime
-      );
-
-      mqttClient.disconnect();
-    }
-  } else {
+  // HOME ASSISTANT
+  if (MQTT_ENABLED)
+  {
+    sendMqttValues(batteryVoltage, startTime);
+  }
+  else
+  {
     Serial.println("MQTT disabled (MQTT_ENABLED = false)");
   }
 
-  killWiFi(); // WiFi no longer needed
-
-  // DEEP SLEEP
-  beginDeepSleep(startTime, &timeInfo);
+  killWiFi();
+  beginDeepSleep(startTime);
 } // end setup
 
-/* This will never run
+/* Never reached, setup() ends in deep sleep.
  */
 void loop()
 {
