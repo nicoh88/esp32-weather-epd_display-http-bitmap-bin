@@ -38,9 +38,17 @@ const uint8_t PIN_EPD_MISO = 19; // 19 Master-In Slave-Out not used, as no data 
 const uint8_t PIN_EPD_MOSI = 23;
 const uint8_t PIN_EPD_PWR  = 26; // Irrelevant if directly connected to 3.3V
 
+// SECRETS
+// WLAN, Geraetename, MQTT-Zugang und bitmapURL stehen in include/secrets.h (nicht im Git).
+// Fehlt die Datei, wird die Vorlage include/secrets.example.h verwendet (nur Platzhalter).
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#warning "include/secrets.h fehlt - baue mit Platzhaltern aus secrets.example.h"
+#include "secrets.example.h"
+#endif
+
 // WIFI
-const char *WIFI_SSID     = "ssid";
-const char *WIFI_PASSWORD = "password";
 const unsigned long WIFI_TIMEOUT = 10000; // ms, WiFi connection timeout.
 
 // HTTP
@@ -54,21 +62,8 @@ const unsigned HTTP_CLIENT_TCP_TIMEOUT = 10000; // ms
 // FS
 const char* bitmapPATH = "/image.bin";
 
-// DEVICE
-const char* DEVICE_NAME         = "wohnzimmer";
-
 // MQTT
-const char* MQTT_BROKER_IP      = "192.168.1.10";
 const int   MQTT_BROKER_PORT    = 1883;
-const char* MQTT_USER           = "mqtt";
-const char* MQTT_PASSWORD       = "secret";
-const char* MQTT_TOPIC_PREFIX     = "weatherdisplay";
-
-//
-// URLs
-//
-const char* bitmapURL = "http://192.168.1.10/weatherdata.bin"
-//const char* bitmapURL = "https://domain.tld/weatherdata.bin";
 
 
 // Sleep duration in minutes. (aka how often esp32 will wake for an update)

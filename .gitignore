@@ -1,6 +1,8 @@
 .DS_Store
 /.github
-platformio/src/config_backup.cpp
-server/httpBridgeToHomeassistant_backup.php
 
+# Zugangsdaten - nur lokal, Vorlage: platformio/include/secrets.example.h
+platformio/include/secrets.h
 
+# Eigene Problem-Doku (Screenshots/Vergleiche) - nur lokal
+showcase/problem*
