@@ -33,6 +33,8 @@ The Python script that retrieves the local weather data, replaces the variables 
 - Time synchronization (NTP) removed, it is not required; the ESP32 sleeps for a fixed `SLEEP_DURATION` (15 minutes)
 - OpenWeatherMap, BME280 and all weather drawing code removed; only the status bar and error screens are drawn on the ESP32
 
+> **Note:** All changes from December 2026 onwards were made with the help of AI coding assistants (Claude Code and ChatGPT Codex).
+
 ## Configuration
 
 Per-device settings and credentials (WiFi, device name, MQTT, bitmap URL) live in `platformio/include/secrets.h`, which is ignored by git. Copy [secrets.example.h](platformio/include/secrets.example.h) to `secrets.h` and fill in your values. Settings that are the same for all displays (pins, sleep duration, battery thresholds) are in [config.cpp](platformio/src/config.cpp) and [config.h](platformio/include/config.h).
