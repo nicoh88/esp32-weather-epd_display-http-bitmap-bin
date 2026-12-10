@@ -132,7 +132,9 @@ static uint8_t *downloadBitmap(const char *url, size_t expectedSize)
   WiFiClient *stream = http.getStreamPtr();
   size_t received = 0;
   unsigned long lastData = millis();
-  while (received < expectedSize && http.connected())
+  // With HTTP/1.0 the server closes the connection right after sending, so
+  // keep reading as long as buffered data is left.
+  while (received < expectedSize && (http.connected() || stream->available()))
   {
     size_t available = stream->available();
     if (available > 0)
@@ -204,6 +206,9 @@ static void sendMqttValues(uint32_t batteryVoltage, unsigned long startTime)
                                   MAX_BATTERY_VOLTAGE));
 #endif
   publishMqttValue("refresh_time_seconds", awakeSeconds);
+  // Give the TCP stack time to send the packets before WiFi is switched off.
+  mqttClient.loop();
+  delay(100);
   mqttClient.disconnect();
   Serial.println("MQTT values sent");
 } // end sendMqttValues
@@ -211,9 +216,11 @@ static void sendMqttValues(uint32_t batteryVoltage, unsigned long startTime)
 #if BATTERY_MONITORING
 /* Check the battery. On low voltage show a warning once (tracked in NVS) and
  * deep sleep for a longer interval; on critical voltage hibernate until the
- * reset button is pressed. Returns only if the battery is fine.
+ * reset button is pressed. In both cases the battery values are still sent
+ * via MQTT, so Home Assistant sees the low voltage. Returns only if the
+ * battery is fine.
  */
-static void checkBattery(uint32_t batteryVoltage)
+static void checkBattery(uint32_t batteryVoltage, unsigned long startTime)
 {
   bool lowBat = prefs.getBool("lowBat", false);
 
@@ -254,6 +261,16 @@ static void checkBattery(uint32_t batteryVoltage)
     Serial.println(" " + String(interval) + "min");
     esp_sleep_enable_timer_wakeup(interval * 60ULL * 1000000ULL);
   }
+
+  if (MQTT_ENABLED)
+  {
+    int wifiRSSI = 0;
+    if (startWiFi(wifiRSSI) == WL_CONNECTED)
+    {
+      sendMqttValues(batteryVoltage, startTime);
+    }
+    killWiFi();
+  }
   esp_deep_sleep_start();
 } // end checkBattery
 #endif
@@ -276,7 +293,7 @@ void setup()
   uint32_t batteryVoltage = readBatteryVoltage();
   Serial.print(TXT_BATTERY_VOLTAGE);
   Serial.println(": " + String(batteryVoltage) + "mV");
-  checkBattery(batteryVoltage);
+  checkBattery(batteryVoltage, startTime);
 #else
   uint32_t batteryVoltage = UINT32_MAX;
 #endif
