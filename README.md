@@ -13,9 +13,14 @@ I use ...
 - a [6x6mm / 5mm THT switch](https://botland.de/taktschalter/3495-taktschalter-6x6mm-5mm-tht-2pin-5st-5904422307639.html) and 
 - a [model from the 3D printer as a housing](https://www.printables.com/de/model/617446-desk-e-ink-weather-display). 
 
-No temperature sensor like the BME280, the weather data is provided by my server through ioBroker, Netatmo and the Wunderground API - similar to an old project of mine [nicoh88/kindle-kt3_weatherdisplay_battery-optimized](https://github.com/nicoh88/kindle-kt3_weatherdisplay_battery-optimized)
+No temperature sensor like the BME280, the weather data is provided by my server through Home Assistant (Netatmo sensors via REST API) and the Wunderground API - similar to an old project of mine [nicoh88/kindle-kt3_weatherdisplay_battery-optimized](https://github.com/nicoh88/kindle-kt3_weatherdisplay_battery-optimized)
 
-The Python script that retrieves the local weather data, replaces the variables in the SVG and then saves this graphic as PNG, JPEG and binary and makes it downloadable for the ESP32 can be found in the "server" folder.
+The Python scripts in the "server" folder run as cron jobs on my server. They fill the variables in an SVG template, render it as PNG, JPEG and binary (800x480, 4 gray levels, 96000 bytes) and make it downloadable for the ESP32:
+
+- [cron_esp32-display-800x480-weather.py](server/cron_esp32-display-800x480-weather.py) with [SVG template](server/cron_esp32-display-800x480-weather_preprocess.svg) - weather display (local values from Home Assistant, forecast from Wunderground)
+- [cron_esp32-display-800x480-crypto.py](server/cron_esp32-display-800x480-crypto.py) with [SVG template](server/cron_esp32-display-800x480-crypto_preprocess.svg) - crypto prices from the CoinMarketCap API
+
+Credentials, URLs and the location in the scripts are placeholders (`YOUR_...`, Berlin) - set your own values before use.
 
 <br>
 <img src="showcase/nicoh88_weatherdata.jpg"/>

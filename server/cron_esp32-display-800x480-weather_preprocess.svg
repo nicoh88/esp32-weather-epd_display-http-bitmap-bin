@@ -73,14 +73,14 @@
 	<text x="109" y="178" font-size="35">$C_TEM_MAX</text>
 	
 	<text x="2" y="196" font-size="10">Luftfeuchtigkeit (%)</text>
-	<text x="27" y="246" font-size="60">$C_HUMI</text>
+	<text x="31" y="249" font-size="60">$C_HUMI</text>
 	<text x="2" y="209" font-size="9">MIN</text>
 	<text x="2" y="224" font-size="16">$C_HUM_MIN</text>
 	<text x="2" y="234" font-size="9">MAX</text>
 	<text x="2" y="249" font-size="16">$C_HUM_MAX</text>
 
-	<text x="235" y="196" font-size="10" text-anchor="end">Regen (mm/24h)</text>
-	<text x="235" y="249" font-size="60" text-anchor="end">$C_RAIN</text>
+	<text x="259" y="196" font-size="10" text-anchor="end">Regen (mm/24h)</text>
+	<text x="259" y="249" font-size="60" text-anchor="end">$C_RAIN</text>
 	<!-- <text x="380" y="278" font-size="30" text-anchor="end">¤</text>-->
 
 	<text x="394" y="196" font-size="10" text-anchor="end">Wind (Richtung + km/h)</text>
@@ -95,18 +95,18 @@
 	<text x="2" y="268" font-size="10">Sonnenaufgang</text>
 	<use transform="matrix(0.9 0 0 0.9 1 270)" xlink:href="#sunrise"/>
 	<text x="27" y="290" font-size="22">$C_SUNRISE</text>
-	<text x="235" y="268" font-size="10" text-anchor="end">Sonnenuntergang</text>
-	<use transform="matrix(0.9 0 0 0.9 149 270)" xlink:href="#sunset"/>
-	<text x="235" y="290" font-size="22" text-anchor="end">$C_SUNSET</text>
+	<text x="259" y="268" font-size="10" text-anchor="end">Sonnenuntergang</text>
+	<use transform="matrix(0.9 0 0 0.9 173 270)" xlink:href="#sunset"/>
+	<text x="259" y="290" font-size="22" text-anchor="end">$C_SUNSET</text>
 
 
 
 
 	<!-- Mondphase -->
 	<text x="394" y="268" font-size="10" text-anchor="end">Mondphase</text>
-	<use transform="translate(302 247) scale(.70)" xlink:href="#$C_MOO_ICO"/>
-	<text x="377" y="290" font-size="22" text-anchor="end">$C_MOON</text>
-	<text x="394" y="289" font-size="14" text-anchor="end">%</text>
+	<use transform="translate(351 247) scale(.70)" xlink:href="#$C_MOO_ICO"/>
+	<text x="357" y="290" font-size="22" text-anchor="end">$C_MOON</text>
+	<text x="373" y="289" font-size="14" text-anchor="end">%</text>
 
 
 
@@ -355,7 +355,7 @@
 	<text x="485" y="317" font-size="20">$ROOM1</text>
 
 	<text x="486" y="332" font-size="10">Temperatur (°C)</text>
-	<text x="525" y="385" font-size="60">$I_TEMP</text>
+	<text x="529" y="385" font-size="60">$I_TEMP</text>
 	<text x="486" y="345" font-size="9">MIN</text>
 	<text x="486" y="360" font-size="16">$I_TEM_MIN</text>
 	<text x="486" y="370" font-size="9">MAX</text>
@@ -372,18 +372,18 @@
 	<text x="704" y="681" font-size="20" text-anchor="end">$ROOM2</text>
 
 	<text x="486" y="405" font-size="10">Luftqualität (ppm)</text>
-	<text x="525" y="458" font-size="60">$I_AIRQ</text>
+	<text x="529" y="458" font-size="60">$I_AIRQ</text>
 	<text x="486" y="418" font-size="9">MIN</text>
-	<text x="486" y="432" font-size="16">$I_AIR_MIN</text>
-	<text x="486" y="442" font-size="9">MAX</text>
-	<text x="486" y="457" font-size="16">$I_AIR_MAX</text>
+	<text x="486" y="433" font-size="16">$I_AIR_MIN</text>
+	<text x="486" y="443" font-size="9">MAX</text>
+	<text x="486" y="458" font-size="16">$I_AIR_MAX</text>
 
 	<text x="798" y="405" font-size="10" text-anchor="end">Lautstärke (dB)</text>
 	<text x="768" y="458" font-size="60" text-anchor="end">$I_NOIS</text>
 	<text x="798" y="418" font-size="9" text-anchor="end">MIN</text>
-	<text x="798" y="432" font-size="16" text-anchor="end">$I_NOI_MIN</text>
-	<text x="798" y="442" font-size="9" text-anchor="end">MAX</text>
-	<text x="798" y="457" font-size="16" text-anchor="end">$I_NOI_MAX</text>
+	<text x="798" y="433" font-size="16" text-anchor="end">$I_NOI_MIN</text>
+	<text x="798" y="443" font-size="9" text-anchor="end">MAX</text>
+	<text x="798" y="458" font-size="16" text-anchor="end">$I_NOI_MAX</text>
 	
 
 
