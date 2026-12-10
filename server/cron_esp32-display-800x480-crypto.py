@@ -148,7 +148,7 @@ while tries < max_tries:
             "slug": CRYPTO_SLUGS,
             "convert": CONVERT
         }
-        response = requests.get(API_URL, headers=headers, params=params)
+        response = requests.get(API_URL, headers=headers, params=params, timeout=20)
         response.raise_for_status()
         crypto_data = response.json()
         logging.info("OK | CoinMarketCap API request successfully")

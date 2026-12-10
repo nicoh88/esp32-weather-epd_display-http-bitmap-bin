@@ -293,7 +293,7 @@ def wu_fetch(url_template, name, max_tries=5, wait=10):
 def get_sensor_state(sensor_id):
     url = f"{HOME_ASSISTANT_URL}/states/{sensor_id}"
     try:
-        response = requests.get(url, headers=HEADERS, verify=False)  # `verify=False` ignoriert das SSL-Zertifikat
+        response = requests.get(url, headers=HEADERS, verify=False, timeout=20)  # `verify=False` ignoriert das SSL-Zertifikat
         response.raise_for_status()  # Hebt HTTP-Fehler hervor (4xx, 5xx)
         data = response.json()
         return data.get("state")
@@ -314,7 +314,7 @@ def get_sensor_min_max_since_midnight(sensor_id):
     midnight_timestamp = get_midnight_utc_timestamp()
     url = f"{HOME_ASSISTANT_URL}/history/period/{midnight_timestamp}?filter_entity_id={sensor_id}"
     try:
-        response = requests.get(url, headers=HEADERS, verify=False)  # `verify=False` ignoriert das SSL-Zertifikat
+        response = requests.get(url, headers=HEADERS, verify=False, timeout=20)  # `verify=False` ignoriert das SSL-Zertifikat
         response.raise_for_status()
         data = response.json()
 
