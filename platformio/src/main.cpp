@@ -560,18 +560,22 @@ void setup()
   powerOffDisplay();
 
 
-  // HOMEASSISTANT MQTT
-  uint32_t batPercent = calcBatPercent(batteryVoltage, CRIT_LOW_BATTERY_VOLTAGE, MAX_BATTERY_VOLTAGE);
-  uint32_t refreshTime = (millis() - startTime) / 1000;
+  // HOMEASSISTANT MQTT (per device switch MQTT_ENABLED in secrets.h)
+  if (MQTT_ENABLED) {
+    uint32_t batPercent = calcBatPercent(batteryVoltage, CRIT_LOW_BATTERY_VOLTAGE, MAX_BATTERY_VOLTAGE);
+    uint32_t refreshTime = (millis() - startTime) / 1000;
 
-  if (connectMqtt()) {
-    sendMqttData(
-      batteryVoltage, 
-      batPercent, 
-      refreshTime
-    );
-    
-    mqttClient.disconnect();
+    if (connectMqtt()) {
+      sendMqttData(
+        batteryVoltage,
+        batPercent,
+        refreshTime
+      );
+
+      mqttClient.disconnect();
+    }
+  } else {
+    Serial.println("MQTT disabled (MQTT_ENABLED = false)");
   }
 
   killWiFi(); // WiFi no longer needed

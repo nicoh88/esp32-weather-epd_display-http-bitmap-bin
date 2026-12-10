@@ -12,6 +12,8 @@ const char *WIFI_PASSWORD = "password";
 const char* DEVICE_NAME         = "wohnzimmer";
 
 // MQTT
+// false = keine Werte an Home Assistant senden (z. B. Display ohne HA-Sensoren)
+const bool  MQTT_ENABLED        = true;
 const char* MQTT_BROKER_IP      = "192.168.1.10";
 const char* MQTT_USER           = "mqtt";
 const char* MQTT_PASSWORD       = "secret";

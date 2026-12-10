@@ -281,6 +281,7 @@ extern const unsigned HTTP_CLIENT_TCP_TIMEOUT;
 extern const char * bitmapPATH;
 extern const char * bitmapURL;
 extern const char* DEVICE_NAME;
+extern const bool  MQTT_ENABLED;
 extern const char* MQTT_BROKER_IP;
 extern const int   MQTT_BROKER_PORT;
 extern const char* MQTT_USER;
